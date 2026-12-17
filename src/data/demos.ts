@@ -22,7 +22,7 @@ export interface Demo {
 export const DEMOS: Demo[] = [
   {
     id: 'adult',
-    file: '/data/adult.csv',
+    file: `${import.meta.env.BASE_URL}data/adult.csv`,
     rows: 12000,
     nameKey: 'demo.adultName',
     descriptionKey: 'demo.adultDescription',
@@ -40,7 +40,7 @@ export const DEMOS: Demo[] = [
   },
   {
     id: 'german',
-    file: '/data/german-credit.csv',
+    file: `${import.meta.env.BASE_URL}data/german-credit.csv`,
     rows: 1000,
     nameKey: 'demo.germanName',
     descriptionKey: 'demo.germanDescription',
