@@ -8,6 +8,8 @@ whether some groups receive the favorable outcome less often than others. Every 
 confidence interval and a plain-language explanation in **Greek (default) or English**, so a real
 warning sign can be told apart from noise.
 
+**Live demo: <https://poppin420.github.io/Calendrar/>**
+
 > Educational tool. A flag is a reason to investigate, not a legal verdict.
 
 ![Landing page](docs/screenshots/landing.png)
