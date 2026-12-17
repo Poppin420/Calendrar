@@ -1,21 +1,21 @@
 /**
  * Group fairness metrics.
  *
- * Every metric compares the group with the lowest rate to the group with the
- * highest rate, considering only groups with at least MIN_GROUP_SIZE rows in
+ * Every metric compares all pairs of groups, considering only groups with at least MIN_GROUP_SIZE rows in
  * the metric's denominator. Smaller groups are still shown in the tables but
  * never drive a verdict.
  *
- * Verdict rules (see Methodology page):
- *  - ratio metrics (disparate impact): ok if worst/best ≥ 0.8 (four-fifths rule)
- *  - gap metrics: ok if best − worst ≤ 0.10
- *  - otherwise "concern" if the 95% interval of the gap excludes 0, else
- *    "inconclusive" (the groups' intervals overlap too much to tell)
+ * Verdict rules (see Methodology page), with intervals adjusted for the number
+ * of pairs compared:
+ *  - "concern": a gap beyond the threshold (ratio < 0.8, or > 10 points) whose
+ *    interval excludes 0
+ *  - "ok": the whole interval of every pair is within the threshold
+ *  - otherwise "inconclusive"
  */
 
-import type { GroupStats, MetricKey, MetricResult, Proportion, Verdict } from '../types';
+import type { GroupStats, Interval, MetricKey, MetricResult, Proportion, Verdict } from '../types';
 import { MIN_GROUP_SIZE } from './groups';
-import { katzRatio, newcombeDifference } from './stats';
+import { katzRatio, newcombeDifference, wilson, zForComparisons } from './stats';
 
 /** The four-fifths (80%) rule of the US Uniform Guidelines (29 CFR §1607.4(D)). */
 export const FOUR_FIFTHS = 0.8;
@@ -75,10 +75,57 @@ function empty(key: MetricKey, threshold: number): MetricResult {
   };
 }
 
+interface PairTest {
+  low: GroupStats;
+  high: GroupStats;
+  lowRate: Proportion;
+  highRate: Proportion;
+  difference: Interval;
+  ratio: Interval;
+}
+
 /**
- * Generic comparison of a rate between the lowest and highest group.
- * `mode = 'ratio'` applies the four-fifths rule to low/high, `'difference'`
- * applies GAP_THRESHOLD to high − low.
+ * Every pair of eligible groups, with intervals adjusted for the number of
+ * pairs (Bonferroni). Picking the highest and lowest group after seeing the data
+ * and then using an ordinary 95% interval inflates false alarms badly once
+ * there are more than two groups. With two groups nothing changes.
+ */
+function pairTests(groups: readonly GroupStats[], rate: RateKey): PairTest[] {
+  const withValue = groups.filter((g) => rateOf(g, rate)?.value != null);
+  const big = withValue.filter((g) => (rateOf(g, rate)?.n ?? 0) >= MIN_GROUP_SIZE);
+  const pool = big.length >= 2 ? big : withValue;
+  const z = zForComparisons((pool.length * (pool.length - 1)) / 2);
+  const adjusted = pool.map((g) => {
+    const r = rateOf(g, rate)!;
+    return { group: g, rate: wilson(r.k, r.n, z) };
+  });
+  const tests: PairTest[] = [];
+  for (let i = 0; i < adjusted.length; i++) {
+    for (let j = i + 1; j < adjusted.length; j++) {
+      const [low, high] = [adjusted[i], adjusted[j]].sort((x, y) => x.rate.value! - y.rate.value!);
+      tests.push({
+        low: low.group,
+        high: high.group,
+        lowRate: low.rate,
+        highRate: high.rate,
+        difference: newcombeDifference(high.rate, low.rate),
+        ratio: katzRatio(low.rate, high.rate, z),
+      });
+    }
+  }
+  return tests;
+}
+
+/** Compare at the precision shown to the user (0.1 percentage points). */
+const shown = (x: number) => Math.round(x * 1000) / 1000;
+
+/**
+ * Compare a rate across groups. `mode = 'ratio'` applies the four-fifths rule to
+ * low/high, `'difference'` applies GAP_THRESHOLD to high − low.
+ *
+ *  - concern: some pair is beyond the threshold and its gap excludes 0
+ *  - ok: the whole interval of every pair is within the threshold
+ *  - inconclusive: neither can be claimed
  */
 export function compareRate(
   key: MetricKey,
@@ -90,44 +137,51 @@ export function compareRate(
   const ex = extremes(groups, rate);
   if (!ex) return empty(key, threshold);
 
-  const difference = newcombeDifference(ex.highRate, ex.lowRate);
+  const tests = pairTests(groups, rate);
+  const gap = (t: PairTest) => t.difference.value ?? 0;
+  const beyond = (t: PairTest) =>
+    mode === 'ratio'
+      ? t.ratio.value !== null && t.ratio.value < threshold
+      : shown(gap(t)) > threshold + 1e-12;
+  const within = (t: PairTest) =>
+    mode === 'ratio'
+      ? t.ratio.lower !== null && t.ratio.lower >= threshold
+      : t.difference.upper !== null && shown(t.difference.upper) <= threshold + 1e-12;
+  const flagged = tests
+    .filter((t) => beyond(t) && t.difference.lower !== null && t.difference.lower > 0)
+    .sort((a, b) => gap(b) - gap(a));
+
+  // Report the clearest offending pair, otherwise the two extreme groups.
+  const pair =
+    (ex.reliable ? flagged[0] : undefined) ??
+    tests.find((t) => t.low === ex.low && t.high === ex.high) ??
+    tests.find((t) => t.low === ex.high && t.high === ex.low) ??
+    // All rates equal: the "extremes" are one group, so any pair will do.
+    tests[0];
+
   const result: MetricResult = {
     key,
-    worstGroup: ex.low.group,
-    bestGroup: ex.high.group,
-    worstValue: ex.lowRate.value,
-    bestValue: ex.highRate.value,
-    difference,
+    worstGroup: pair.low.group,
+    bestGroup: pair.high.group,
+    worstValue: pair.lowRate.value,
+    bestValue: pair.highRate.value,
+    difference: pair.difference,
     threshold,
     verdict: 'na',
   };
 
-  const clearGap = difference.lower !== null && difference.lower > 0;
   if (mode === 'ratio') {
-    result.ratio = katzRatio(ex.lowRate, ex.highRate);
-    if (result.ratio.value === null) {
-      // Nobody in any group gets the favorable outcome: nothing to compare.
-      result.verdict = 'na';
-      return result;
-    }
-    result.verdict = !ex.reliable
-      ? 'insufficient'
-      : result.ratio.value >= threshold
-        ? 'ok'
-        : clearGap
-          ? 'concern'
-          : 'inconclusive';
-  } else {
-    result.verdict = !ex.reliable
-      ? 'insufficient'
-      : // Compare at the precision we display (0.1 percentage points) so the
-        // verdict never contradicts the number shown to the user.
-        Math.round((difference.value ?? 0) * 1000) / 1000 <= threshold + 1e-12
-        ? 'ok'
-        : clearGap
-          ? 'concern'
-          : 'inconclusive';
+    result.ratio = pair.ratio;
+    // Nobody in any group gets the favorable outcome: nothing to compare.
+    if (result.ratio.value === null) return result;
   }
+  result.verdict = !ex.reliable
+    ? 'insufficient'
+    : flagged.length > 0
+      ? 'concern'
+      : tests.every(within)
+        ? 'ok'
+        : 'inconclusive';
   return result;
 }
 
@@ -147,8 +201,10 @@ export function disparateImpact(groups: readonly GroupStats[]): MetricResult {
 export function demographicParity(groups: readonly GroupStats[]): MetricResult {
   const r = compareRate('demographicParity', groups, 'selectionRate', 'difference');
   if (r.worstGroup !== null) {
-    const ex = extremes(groups, 'selectionRate')!;
-    r.ratio = katzRatio(ex.lowRate, ex.highRate);
+    const pair = pairTests(groups, 'selectionRate').find(
+      (t) => t.low.group === r.worstGroup && t.high.group === r.bestGroup,
+    )!;
+    r.ratio = pair.ratio;
   }
   return r;
 }

@@ -81,10 +81,29 @@ describe('disparateImpact', () => {
     expect(r.verdict).toBe('concern');
   });
 
-  it('passes when the ratio is at least 0.8', () => {
+  it('passes when the whole interval of the ratio is at least 0.8', () => {
+    const r = disparateImpact([group('a', 5000, 10000), group('b', 4800, 10000)]);
+    expect(r.verdict).toBe('ok');
+  });
+
+  it('does not reassure when the point estimate passes but the data are thin', () => {
     const r = disparateImpact([group('a', 50, 100), group('b', 40, 100)]);
     expect(r.ratio?.value).toBeCloseTo(0.8);
-    expect(r.verdict).toBe('ok');
+    expect(r.verdict).toBe('inconclusive');
+  });
+
+  it('widens intervals when more than two groups are compared', () => {
+    const two = demographicParity([group('a', 64, 100), group('b', 50, 100)]);
+    const five = demographicParity([
+      group('a', 64, 100),
+      group('b', 50, 100),
+      group('c', 57, 100),
+      group('d', 56, 100),
+      group('e', 58, 100),
+    ]);
+    expect(two.verdict).toBe('concern');
+    expect(five.verdict).toBe('inconclusive');
+    expect(five.difference.lower!).toBeLessThan(two.difference.lower!);
   });
 
   it('is inconclusive when the gap is large but intervals overlap', () => {
@@ -101,7 +120,11 @@ describe('disparateImpact', () => {
   });
 
   it('ignores tiny groups when enough large ones exist', () => {
-    const r = disparateImpact([group('a', 50, 100), group('b', 48, 100), group('tiny', 0, 5)]);
+    const r = disparateImpact([
+      group('a', 5000, 10000),
+      group('b', 4800, 10000),
+      group('tiny', 0, 5),
+    ]);
     expect(r.worstGroup).toBe('b');
     expect(r.verdict).toBe('ok');
   });
@@ -117,7 +140,11 @@ describe('disparateImpact', () => {
   });
 
   it('skips empty groups', () => {
-    const r = disparateImpact([group('a', 10, 100), group('b', 10, 100), group('empty', 0, 0)]);
+    const r = disparateImpact([
+      group('a', 5000, 10000),
+      group('b', 5000, 10000),
+      group('empty', 0, 0),
+    ]);
     expect(r.verdict).toBe('ok');
     expect(r.worstGroup).not.toBe('empty');
   });
@@ -138,16 +165,13 @@ describe('demographicParity', () => {
     expect(r.verdict).toBe('concern');
   });
 
-  it('treats a gap that rounds to 10.0 points as within the threshold', () => {
-    // 0.6004 vs 0.5 → 10.04 points, displayed as "10.0"
-    const r = demographicParity([group('a', 15010, 25000), group('b', 12500, 25000)]);
-    expect(r.difference.value).toBeCloseTo(0.1004, 4);
-    expect(r.verdict).toBe('ok');
-  });
-
-  it('is ok when the gap is within 10 points', () => {
-    const r = demographicParity([group('a', 55, 100), group('b', 50, 100)]);
-    expect(r.verdict).toBe('ok');
+  it('is ok only when the interval of the gap stays within 10 points', () => {
+    expect(demographicParity([group('a', 5500, 10000), group('b', 5000, 10000)]).verdict).toBe(
+      'ok',
+    );
+    expect(demographicParity([group('a', 55, 100), group('b', 50, 100)]).verdict).toBe(
+      'inconclusive',
+    );
   });
 });
 
@@ -179,7 +203,7 @@ describe('error-based metrics', () => {
   it('predictive parity compares precision', () => {
     const r = predictiveParity([a, b]);
     expect(r.difference.value).toBeCloseTo(80 / 90 - 0.8);
-    expect(r.verdict).toBe('ok');
+    expect(r.verdict).toBe('inconclusive');
   });
 
   it('is not applicable when no group has actual positives', () => {
