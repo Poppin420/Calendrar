@@ -207,11 +207,11 @@ export const en = {
     ratioConcern:
       'That is below the 80% threshold, which may indicate a problem worth investigating.',
     ratioInconclusive:
-      'That is below the 80% threshold, but the groups’ confidence intervals overlap too much to be sure the gap is real.',
+      'The data are not precise enough to say whether this is within or beyond the 80% threshold.',
     gapOk: 'The gap is within the 10-point tolerance.',
     gapConcern: 'The gap is larger than 10 points and too large to be explained by chance.',
     gapInconclusive:
-      'The gap is larger than 10 points, but with this much uncertainty it could be chance.',
+      'The data are not precise enough to say whether the gap is within or beyond 10 points.',
     insufficient:
       'At least one group has fewer than 30 relevant rows, so we show the numbers but do not draw a conclusion.',
     na: 'This metric cannot be computed for this data (for example, no group received the favorable outcome, or no group had a good actual outcome).',
@@ -421,12 +421,12 @@ export const en = {
       'Each rate has a 95% Wilson score interval, which stays reliable for small groups and for rates near 0% or 100%, unlike the simple “±1.96·SE” interval. Gaps between two groups get a Newcombe interval, built from the two Wilson intervals; ratios get a Katz log interval.',
     verdictTitle: 'From numbers to verdicts',
     verdictBody:
-      'For each metric we compare the group with the lowest rate to the group with the highest rate, using only groups with at least 30 rows in the metric’s denominator.',
-    verdictOk: 'Within threshold: ratio ≥ 0.8, or gap ≤ 10 points.',
+      'For each metric we compare every pair of groups, using only groups with at least 30 rows in the metric’s denominator. With more than two groups the intervals are widened (Bonferroni) to account for the number of pairs.',
+    verdictOk:
+      'Within threshold: the whole interval of every pair is inside it (ratio ≥ 0.8, or gap ≤ 10 points).',
     verdictConcern:
-      'Possible problem: beyond the threshold, and the 95% interval of the gap excludes zero.',
-    verdictInconclusive:
-      'Inconclusive: beyond the threshold, but the interval of the gap includes zero: the groups’ intervals overlap too much to tell the difference from chance.',
+      'Possible problem: a pair is beyond the threshold, and the adjusted interval of its gap excludes zero.',
+    verdictInconclusive: 'Inconclusive: the data support neither of the two statements above.',
     verdictInsufficient: 'Not enough data: fewer than two groups have 30 or more rows.',
     intersectionalTitle: 'Intersectional analysis',
     intersectionalBody:
@@ -446,7 +446,7 @@ export const en = {
     limit3:
       'Error-based metrics treat the “actual outcome” as truth. If it was itself shaped by biased decisions (for example, only approved applicants could prove they repay), these metrics inherit that bias.',
     limit4:
-      'Each metric is tested on its own at the 95% level. Checking many metrics and groups increases the chance of a false alarm.',
+      'The adjustment covers the pairs of groups within one metric, not the number of metrics or attributes checked, so false alarms can still occur.',
     limit5:
       'The thresholds (80%, 10 points, 30 rows, V ≥ 0.25) are widely used conventions, not legal standards.',
     limit6:
